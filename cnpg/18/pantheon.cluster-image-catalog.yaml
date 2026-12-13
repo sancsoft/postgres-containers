@@ -1,0 +1,8 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: ClusterImageCatalog
+metadata:
+  name: pantheon
+spec:
+  images:
+    - major: 18
+      image: ghcr.io/sancsoft/postgresql:18-202612131800-trixie
