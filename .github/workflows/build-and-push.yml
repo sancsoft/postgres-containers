@@ -6,12 +6,20 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: sancsoft/postgresql
+  PG_MAJOR: "18"
+  PG_VARIANT: trixie
+  CATALOG_NAME: pantheon
+  CATALOG_DIR: cnpg
+  CATALOG_FILE: pantheon.cluster-image-catalog.yaml
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    concurrency:
+      group: build-and-push
+      cancel-in-progress: false
     permissions:
-      contents: read
+      contents: write
       packages: write
     steps:
       - name: Checkout repository
@@ -41,8 +49,8 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
             type=raw,value=latest
-            type=raw,value=18-trixie
-            type=raw,value=18-${{ steps.date.outputs.date }}-trixie
+            type=raw,value=${{ env.PG_MAJOR }}-${{ env.PG_VARIANT }}
+            type=raw,value=${{ env.PG_MAJOR }}-${{ steps.date.outputs.date }}-${{ env.PG_VARIANT }}
 
       - name: Build and push
         uses: docker/build-push-action@v6
@@ -52,3 +60,35 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Write ClusterImageCatalog manifest
+        if: github.ref == 'refs/heads/master'
+        run: |
+          catalog="$CATALOG_DIR/$PG_MAJOR/$CATALOG_FILE"
+          mkdir -p "$(dirname "$catalog")"
+          cat > "$catalog" <<EOF
+          apiVersion: postgresql.cnpg.io/v1
+          kind: ClusterImageCatalog
+          metadata:
+            name: $CATALOG_NAME
+          spec:
+            images:
+              - major: $PG_MAJOR
+                image: $REGISTRY/$IMAGE_NAME:$PG_MAJOR-${{ steps.date.outputs.date }}-$PG_VARIANT
+          EOF
+
+      - name: Commit and push catalog
+        if: github.ref == 'refs/heads/master'
+        run: |
+          catalog="$CATALOG_DIR/$PG_MAJOR/$CATALOG_FILE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- "$catalog"
+          if git diff --cached --quiet; then
+            echo "Catalog already up to date"
+            exit 0
+          fi
+          git commit -m "Update ClusterImageCatalog to ${{ steps.date.outputs.date }} [skip ci]"
+          git fetch origin "$GITHUB_REF_NAME"
+          git rebase "origin/$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"
